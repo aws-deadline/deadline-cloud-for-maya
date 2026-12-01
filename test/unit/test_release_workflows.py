@@ -9,20 +9,22 @@ WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 
 
 def workflow(name):
-    # BaseLoader preserves the GitHub Actions "on" key rather than treating it as a boolean.
-    return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
+    data = yaml.safe_load((WORKFLOWS / name).read_text())
+    # YAML 1.1 reads the GitHub Actions "on" key as the boolean True, so restore it.
+    data["on"] = data.pop(True)
+    return data
 
 
 @pytest.mark.parametrize("platform", ["linux", "windows"])
 def test_gui_workflows_test_release_tags_and_run_on_mainline(platform):
     data = workflow(f"integ_gui_{platform}.yml")
     assert "mainline" in data["on"]["push"]["branches"]
-    assert data["on"]["workflow_call"]["inputs"]["tag"]["required"] == "true"
+    assert data["on"]["workflow_call"]["inputs"]["tag"]["required"] is True
     gui = data["jobs"][f"GuiTests{platform.title()}"]
     assert "refs/heads/mainline" in gui["if"]
     assert gui["concurrency"]["group"] == "maya-gui-tests"
     assert gui["concurrency"]["queue"] == "max"
-    assert gui["concurrency"].get("cancel-in-progress", "false") == "false"
+    assert gui["concurrency"].get("cancel-in-progress", False) is False
     for job in data["jobs"].values():
         for step in job["steps"]:
             if step.get("name") == "Checkout":
@@ -51,7 +53,7 @@ def test_publish_requires_conda_and_preparation_evidence():
     check = next(step for step in jobs["CheckConda"]["steps"] if step.get("id") == "readiness")
     assert check["with"]["package-name"] == "maya-openjd"
     assert check["with"]["required-platforms"] == "linux-64"
-    assert check["with"]["timeout-days"] == "10"
+    assert check["with"]["timeout-days"] == 10
     assert "VerifyPrepared" in jobs["AuthorizePublish"]["needs"]
     assert "needs.VerifyPrepared.result == 'success'" in jobs["AuthorizePublish"]["if"]
     assert "refs/heads/mainline" in jobs["CheckConda"]["if"]
