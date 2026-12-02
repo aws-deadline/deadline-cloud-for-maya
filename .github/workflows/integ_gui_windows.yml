@@ -61,6 +61,8 @@ jobs:
       ADSKFLEX_LICENSE_FILE: "27002@127.0.0.1"
       FLEXLM_TIMEOUT: "3000000"
       AUTODESK_LICENSE_PORTS: "27002 2702"
+      # Match Linux's startup budget and stop after the first failing GUI case.
+      MAYA_GUI_STARTUP_TIMEOUT: "180"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,12 +176,13 @@ jobs:
 
           # Hatch writes normal progress to stderr; the result is the exit code.
           $env:MAYA_EXECUTABLE = "C:\Program Files\Autodesk\Maya$env:MAYA_VERSION\bin\maya.exe"
-          hatch run integ-gui:test test/integ_gui --basetemp "$env:RUNNER_TEMP\integ_gui" -rA
+          hatch run integ-gui:test test/integ_gui --basetemp "$env:RUNNER_TEMP\integ_gui" -x -rA
           exit $LASTEXITCODE
 
       - name: Upload test logs
-        # A job that hits timeout-minutes ends as cancelled, not failed.
-        if: failure() || cancelled()
+        # Retain successful startup diagnostics too, to verify which native
+        # privacy dialog was closed. This also covers failures and cancellation.
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maya-${{ matrix.maya_version }}-gui-test-logs
