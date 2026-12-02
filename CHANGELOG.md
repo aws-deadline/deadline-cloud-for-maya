@@ -1,3 +1,7 @@
+## 0.15.22 (2026-11-30)
+
+### Bug Fixes
+* Artists who reach a farm only through queue or fleet membership now see that farm in the submitter. Before this fix, their farm list was empty. The submitter now requires deadline 0.60.12 or later. (`5cd98f1`)
 ## 0.15.21 (2026-09-23)
 
 ### Bug Fixes

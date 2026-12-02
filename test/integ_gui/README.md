@@ -50,6 +50,12 @@ The Windows workflow is `.github/workflows/integ_gui_windows.yml`. On a licensed
 workstation, install the developer submitter, set `MAYA_EXECUTABLE` if needed,
 and run `hatch run integ-gui:test`.
 
+On first launch, Autodesk's Privacy Settings WebView can be blank. The Windows
+harness sends `WM_CLOSE` to Maya's visible native Privacy Settings dialog.
+It checks the process ID, exact window title, and window class so it does not
+close Maya's main window or an embedded browser window. The startup status file
+must still report success before any test can proceed.
+
 ## Diagnostics
 
 Each test gets fresh Maya preferences and a mock client configuration. Its
@@ -59,6 +65,8 @@ startup timeouts include an accessibility tree to help identify licensing or
 first-launch prompts. Keep `--basetemp` outside the repository and retain the
 directory after a failed run.
 `MAYA_GUI_STARTUP_TIMEOUT` sets the startup timeout in seconds (default: 600).
+On Windows, `maya_native_windows.txt` records the most recent native windows and
+`privacy_native_close.txt` records the first privacy-dialog close request.
 
 The Linux workflow is `.github/workflows/integ_gui_linux.yml`. On
 `feat/integ-test-cicd-v2`, it runs the runner's unit tests on GitHub-hosted Ubuntu
