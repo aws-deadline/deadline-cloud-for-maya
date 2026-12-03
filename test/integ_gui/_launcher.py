@@ -280,7 +280,7 @@ def _close_windows_privacy_dialog(pid: int, work_dir: Path) -> bool:
     windows with the exact privacy title and Maya's PID are eligible.
     """
     import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes as wintypes
 
     # getattr keeps this module type-checkable on hosts without the Windows APIs.
     user32 = getattr(ctypes, "WinDLL")("user32", use_last_error=True)
@@ -339,7 +339,13 @@ def _dismiss_privacy_dialog(pid: int, work_dir: Path) -> None:
     error leaves the dialog for the timeout report.
     """
     try:
-        if sys.platform == "win32" and _close_windows_privacy_dialog(pid, work_dir):
+        # Posting WM_CLOSE does not guarantee Maya accepts it. Give the native
+        # dialog one chance, then use accessibility if it is still showing.
+        if (
+            sys.platform == "win32"
+            and not (work_dir / "privacy_native_close.txt").exists()
+            and _close_windows_privacy_dialog(pid, work_dir)
+        ):
             return
         for app in _maya_apps(pid):
             dialog = app.locator(

@@ -178,3 +178,36 @@ def test_privacy_dismissal_does_not_press_browser_close(monkeypatch, tmp_path):
     assert dialog.descendant.call_count > 0
     assert all("Close" not in args.args[0] for args in dialog.descendant.call_args_list)
     button.press.assert_not_called()
+
+
+def test_windows_ignored_native_close_falls_back_to_accessibility(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+
+    def post_close(pid, work_dir):
+        (work_dir / "privacy_native_close.txt").write_text("close posted")
+        return True
+
+    close = Mock(side_effect=post_close)
+    monkeypatch.setattr(launcher, "_close_windows_privacy_dialog", close)
+    dialog = Mock()
+    dialog.exists.return_value = True
+    dialog.dump.return_value = 'group "Privacy Settings": button "Continue"'
+    button = Mock()
+    dialog.descendant.side_effect = lambda selector: (
+        button if selector == "button[name='Continue']" else Mock(exists=lambda: False)
+    )
+    app = Mock()
+    app.locator.return_value = dialog
+    apps = Mock(return_value=[app])
+    monkeypatch.setattr(launcher, "_maya_apps", apps)
+
+    launcher._dismiss_privacy_dialog(100, tmp_path)
+    apps.assert_not_called()
+
+    # Model a modal that remains open through subsequent startup polls.
+    launcher._dismiss_privacy_dialog(100, tmp_path)
+    launcher._dismiss_privacy_dialog(100, tmp_path)
+
+    close.assert_called_once_with(100, tmp_path)
+    assert button.press.call_count == 2
+    assert (tmp_path / "privacy_dialog.txt").read_text() == dialog.dump.return_value
