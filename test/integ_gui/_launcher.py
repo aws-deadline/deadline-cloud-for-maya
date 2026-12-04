@@ -33,9 +33,9 @@ ENV_STATUS_FILE = "MAYA_SUBMITTER_UI_STATUS_FILE"
 ENV_SCENE_FILE = "MAYA_SUBMITTER_UI_SCENE_FILE"
 
 PRIVACY_DIALOG = "Privacy Settings"
-# Buttons that close Autodesk's consent page, in order of preference. The page's
-# exact labels aren't known yet; privacy_dialog.txt from the first run shows them.
-_PRIVACY_CONFIRM_BUTTONS = ("OK", "Continue", "Save", "Done", "Close")
+# Never select a descendant "Close": WebView2 exposes its own browser-window
+# controls under the dialog, and closing that window leaves an empty modal host.
+_PRIVACY_CONFIRM_BUTTONS = ("OK", "Continue", "Save", "Done")
 
 # Inherited AWS settings that would override the mock's credentials, and Maya
 # settings that would change which plug-ins or prefs the run uses. In CI the
@@ -272,6 +272,63 @@ def _maya_apps(pid: int) -> list:
     return apps
 
 
+def _close_windows_privacy_dialog(pid: int, work_dir: Path) -> bool:
+    """Close Maya's native privacy dialog, leaving embedded browser windows alone.
+
+    A blank WebView2 can never expose the consent page's buttons. WM_CLOSE goes
+    to the owning top-level dialog so its modal loop exits as well. Only visible
+    windows with the exact privacy title and Maya's PID are eligible.
+    """
+    import ctypes
+    import ctypes.wintypes as wintypes
+
+    # getattr keeps this module type-checkable on hosts without the Windows APIs.
+    user32 = getattr(ctypes, "WinDLL")("user32", use_last_error=True)
+    enum_callback = getattr(ctypes, "WINFUNCTYPE")(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [enum_callback, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    windows = []
+    closed = False
+
+    @enum_callback
+    def visit(hwnd, _):
+        nonlocal closed
+        owner_pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner_pid))
+        if owner_pid.value != pid or not user32.IsWindowVisible(hwnd):
+            return True
+        title = ctypes.create_unicode_buffer(1024)
+        class_name = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        user32.GetClassNameW(hwnd, class_name, len(class_name))
+        window = {"hwnd": int(hwnd), "title": title.value, "class": class_name.value}
+        windows.append(window)
+        if title.value == PRIVACY_DIALOG and not class_name.value.startswith("Chrome_"):
+            # Asynchronous: a hung WebView must not hang the test process.
+            close_posted = bool(user32.PostMessageW(hwnd, 0x0010, 0, 0))
+            window["close_posted"] = close_posted
+            closed = closed or close_posted
+        return True
+
+    user32.EnumWindows(visit, 0)
+    # Keep the latest view as well as the first close request for diagnostics.
+    (work_dir / "maya_native_windows.txt").write_text(json.dumps(windows, indent=2), "utf8")
+    close_file = work_dir / "privacy_native_close.txt"
+    if closed and not close_file.exists():
+        close_file.write_text(json.dumps(windows, indent=2), "utf8")
+    return closed
+
+
 def _dismiss_privacy_dialog(pid: int, work_dir: Path) -> None:
     """Answer Autodesk's first-launch "Privacy Settings" dialog if it is showing.
 
@@ -282,6 +339,14 @@ def _dismiss_privacy_dialog(pid: int, work_dir: Path) -> None:
     error leaves the dialog for the timeout report.
     """
     try:
+        # Posting WM_CLOSE does not guarantee Maya accepts it. Give the native
+        # dialog one chance, then use accessibility if it is still showing.
+        if (
+            sys.platform == "win32"
+            and not (work_dir / "privacy_native_close.txt").exists()
+            and _close_windows_privacy_dialog(pid, work_dir)
+        ):
+            return
         for app in _maya_apps(pid):
             dialog = app.locator(
                 ", ".join(
