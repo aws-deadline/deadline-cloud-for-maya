@@ -1,3 +1,7 @@
+## 0.15.23 (2026-12-04)
+
+### Bug Fixes
+* Fixed a `TypeError` when submitting jobs with job attachments if the service returns new fields in a queue's job attachment settings. The package now requires `deadline` 0.61.0 or later (below 0.62), which includes the fix. (#518)
 ## 0.15.22 (2026-11-30)
 
 ### Bug Fixes
