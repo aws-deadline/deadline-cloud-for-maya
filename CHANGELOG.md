@@ -2,7 +2,7 @@
 
 ### Bug Fixes
 * Fixed a `TypeError` when submitting jobs with job attachments if the service returns new fields in a queue's job attachment settings. The package now requires `deadline` 0.61.0 or later (below 0.62), which includes the fix. (#518)
-* Artists who reach a farm only through queue or fleet membership now see that farm in the submitter. Before this fix, their farm list was empty. (`5cd98f1`)
+* Artists who reach a farm only through queue or fleet membership now see that farm in the submitter. Before this fix, their farm list was empty. (#506)
 
 ## 0.15.21 (2026-09-23)
 
