@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -12,6 +13,10 @@ from typing import Any
 
 SUPPORTED_PYTHON_VERSIONS = ["3.9", "3.10", "3.11", "3.12", "3.13"]
 SUPPORTED_PLATFORMS = ["win_amd64", "manylinux2014_x86_64", "macosx_10_9_x86_64"]
+# Python 3.9 needs older SDK, Click and PyYAML releases than Python 3.10+.
+# Resolve its complete graph independently, including environment markers.
+COMPATIBILITY_PYTHON_VERSIONS = ["3.9"]
+COMPATIBILITY_DIRECTORY = "_python_compat"
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter.
 #
@@ -25,7 +30,7 @@ SUPPORTED_PLATFORMS = ["win_amd64", "manylinux2014_x86_64", "macosx_10_9_x86_64"
 # falling back to its pure-Python parser on the other four.
 #
 # Listing a package here requires the single version the base environment resolves to have
-# wheels for every SUPPORTED_PYTHON_VERSIONS entry: _download_native_dependencies pins that
+# wheels for every shared-tree Python version: _download_native_dependencies pins that
 # one version and installs it per version under --only-binary=:all:. A release that drops
 # (or has not yet added) a wheel for one end of the range fails the bundle build loudly at
 # that pip step (check=True) -- deliberate, since the alternative is shipping a bundle that
@@ -120,8 +125,51 @@ def _add_console_extra(requirement: str) -> str:
     return f"{match.group('name')}[{','.join(extras)}]{match.group('spec')}"
 
 
+def _install_dependencies(destination: Path, dependencies: list[str], python_version: str) -> None:
+    """Resolve wheel compatibility AND dependency markers for the target Python.
+
+    pip's --python-version only changes wheel/Requires-Python checks; its
+    environment markers still describe the build host. uv evaluates both for the
+    target, so a Python 3.13 builder cannot select Python 3.10-only SDKs for 3.9.
+    """
+    env = dict(os.environ)
+    # CodeBuild configures its authenticated CodeArtifact index through pip.
+    # uv does not read pip.conf or PIP_INDEX_URL. Carry the index through an
+    # environment variable so it is preserved without appearing in command args.
+    if not env.get("UV_DEFAULT_INDEX") and not env.get("UV_INDEX_URL"):
+        index = env.get("PIP_INDEX_URL")
+        if not index:
+            configured = subprocess.run(
+                ["pip", "config", "get", "global.index-url"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if configured.returncode == 0:
+                index = configured.stdout.strip()
+        if index:
+            env["UV_DEFAULT_INDEX"] = index
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--target",
+            str(destination),
+            "--python-version",
+            python_version,
+            "--only-binary=:all:",
+            *[_add_console_extra(dependency) for dependency in dependencies],
+        ],
+        check=True,
+        env=env,
+    )
+    # uv creates this writable coordination file for --target installs. It is
+    # build state, not a runtime dependency, and must not enter the installer.
+    (destination / ".lock").unlink(missing_ok=True)
+
+
 def _build_base_environment(working_directory: Path, dependencies: list[str]) -> Path:
-    (working_directory / "base_env").mkdir()
     base_env_path = working_directory / "base_env"
     # The bundle is the submitter, which needs AWS Console sign-in. The console extra is
     # requested here rather than declared in project.dependencies, because those are also
@@ -133,16 +181,14 @@ def _build_base_environment(working_directory: Path, dependencies: list[str]) ->
     # whatever the extra actually requires -- notably a botocore floor, since the console
     # login provider lives in botocore, not in deadline -- and takes awscrt from the exact
     # version botocore's crt extra pins, rather than resolving it independently and drifting.
-    dependencies_for_pip = [_add_console_extra(dependency) for dependency in dependencies]
-    base_env_pip_args = [
-        "pip",
-        "install",
-        "--target",
-        str(base_env_path),
-        "--only-binary=:all:",
-        *dependencies_for_pip,
+    shared_versions = [
+        version
+        for version in SUPPORTED_PYTHON_VERSIONS
+        if version not in COMPATIBILITY_PYTHON_VERSIONS
     ]
-    subprocess.run(base_env_pip_args, check=True)
+    _install_dependencies(
+        base_env_path, dependencies, min(shared_versions, key=_python_version_key)
+    )
     return base_env_path
 
 
@@ -150,7 +196,9 @@ def _python_version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def _download_native_dependencies(working_directory: Path, base_env: Path) -> list[Path]:
+def _download_native_dependencies(
+    working_directory: Path, base_env: Path, versions: list[str] | None = None
+) -> list[Path]:
     versioned_native_dependencies = [
         f"{package_name}=={_get_package_version(package_name, base_env)}"
         for package_name in NATIVE_DEPENDENCIES
@@ -159,7 +207,9 @@ def _download_native_dependencies(working_directory: Path, base_env: Path) -> li
     # Ascending order is load-bearing: _copy_native_to_base_env resolves a filename
     # collision in favour of the tree it sees first. Sorted numerically, not as strings:
     # this list includes "3.9", which a plain string sort would place after "3.10".
-    for version in sorted(SUPPORTED_PYTHON_VERSIONS, key=_python_version_key):
+    for version in sorted(
+        SUPPORTED_PYTHON_VERSIONS if versions is None else versions, key=_python_version_key
+    ):
         native_dependency_path = working_directory / "native" / f"{version.replace('.', '_')}"
         native_dependency_paths.append(native_dependency_path)
         native_dependency_path.mkdir(parents=True)
@@ -245,13 +295,26 @@ def _copy_zip_to_destination(zip_path: Path) -> Path:
 
 
 def build_deps_bundle() -> None:
-    with TemporaryDirectory() as working_directory:
-        working_directory = Path(working_directory)
+    with TemporaryDirectory() as temp:
+        working_directory = Path(temp)
         project_dict = _get_project_dict()
         dependencies = _get_dependencies(project_dict)
         base_env = _build_base_environment(working_directory, dependencies)
-        native_dependency_paths = _download_native_dependencies(working_directory, base_env)
+        shared_versions = [
+            version
+            for version in SUPPORTED_PYTHON_VERSIONS
+            if version not in COMPATIBILITY_PYTHON_VERSIONS
+        ]
+        native_dependency_paths = _download_native_dependencies(
+            working_directory, base_env, shared_versions
+        )
         _copy_native_to_base_env(base_env, native_dependency_paths)
+        for version in COMPATIBILITY_PYTHON_VERSIONS:
+            _install_dependencies(
+                base_env / COMPATIBILITY_DIRECTORY / version.replace(".", "_"),
+                dependencies,
+                version,
+            )
         zip_path = _get_zip_path(working_directory, project_dict)
         _zip_bundle(base_env, zip_path)
         print(list(working_directory.glob("*")))

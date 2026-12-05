@@ -1,0 +1,40 @@
+name: Installer dependency compatibility
+
+on:
+  pull_request:
+    branches: [mainline]
+    paths:
+      - scripts/deps_bundle.py
+      - depsBundle.sh
+      - pipeline/validate-dependency-bundle.py
+      - maya_submitter_plugin/plug-ins/DeadlineCloudForMaya.py
+      - pyproject.toml
+      - hatch.toml
+      - .github/workflows/installer_dependencies.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  Shared:
+    name: Shared dependencies (Python 3.10–3.13)
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      python-versions: '["3.10", "3.11", "3.12", "3.13"]'
+      bundle-path: dependency_bundle/deadline_cloud_for_maya_submitter-deps.zip
+      build-command: |
+        python -m pip install "hatch==1.18.0"
+        hatch run installer:python scripts/deps_bundle.py
+
+  Compatibility:
+    name: Maya 2023 dependencies (Python 3.9)
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      python-versions: '["3.9"]'
+      bundle-path: dependency_bundle/deadline_cloud_for_maya_submitter-deps-3_9.zip
+      # Export the exact compatibility-tree bytes from the real installer zip.
+      # The shared workflow then checks that tree as a standalone archive.
+      build-command: |
+        python -m pip install "hatch==1.18.0"
+        hatch run installer:python pipeline/validate-dependency-bundle.py --export-compatibility-bundle 3.9

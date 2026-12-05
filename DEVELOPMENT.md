@@ -489,6 +489,28 @@ hatch run installer:build-installer --local-dev --platform <PLATFORM> [--install
 
 Run `hatch run installer:build-installer -h` to see the full list of arguments.
 
+The installer resolves dependencies with the pinned `uv` build tool rather than the
+builder's Python environment. Python 3.10–3.13 share a dependency tree with compiled
+extensions for each interpreter. Maya 2023 (Python 3.9) uses a separate tree under
+`scripts/_python_compat/3_9`, selected by the plugin before it imports the Deadline
+client. This preserves the client's Python-specific SDK requirements and avoids
+shipping dependencies that require a newer Python.
+
+Validate the dependency archive without InstallBuilder or a Maya license:
+
+```bash
+hatch run installer:python pipeline/validate-dependency-bundle.py
+```
+
+The validator needs the supported Python interpreters installed and discoverable
+by `uv`. It checks dependency metadata and imports the shipped client and compiled
+extensions under Python 3.9–3.13. Use `--python 3.9` (repeatable) to check a subset.
+The **Installer dependency compatibility** workflow calls the shared
+`reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS
+when dependency declarations or bundle code change. It checks the shared tree
+under Python 3.10–3.13 and exports the exact Python 3.9 payload from the installer
+archive for a separate shared smoke-test call.
+
 #### Test a local installer
 ```bash
 hatch run test-installer
