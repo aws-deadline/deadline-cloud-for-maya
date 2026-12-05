@@ -8,7 +8,9 @@ from __future__ import absolute_import, annotations, print_function
 
 import os
 import logging
+import sys
 import types
+from pathlib import Path
 from typing import List
 from importlib import reload
 
@@ -23,6 +25,17 @@ VERSION = "0.15.23"
 __log__ = logging.getLogger("Deadline")
 _registered_mel_commands: List[str] = []
 _first_initialization: bool = True
+
+
+def _configure_bundled_dependencies():
+    """Select an installed compatibility tree before importing the Deadline client."""
+    # Installed at scripts/deadline/maya_submitter/maya_submitter_plugin/plug-ins/.
+    # Developer installs have no compatibility tree and keep their existing path.
+    scripts_dir = Path(__file__).resolve().parents[4]
+    version = f"{sys.version_info.major}_{sys.version_info.minor}"
+    dependencies = scripts_dir / "_python_compat" / version
+    if dependencies.is_dir() and str(dependencies) not in sys.path:
+        sys.path.insert(0, str(dependencies))
 
 
 def reload_modules(mod):
@@ -50,6 +63,7 @@ def initializePlugin(plugin):
     """
     global _registered_mel_commands, _first_initialization
     try:
+        _configure_bundled_dependencies()
         import deadline.maya_submitter
         from deadline.maya_submitter import mel_commands, shelf  # type: ignore[import, no-redef]
 
