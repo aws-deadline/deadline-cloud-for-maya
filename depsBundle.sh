@@ -7,4 +7,5 @@
 
 set -xeuo pipefail
 
+python3 -m pip install "uv==0.12.5"
 python3 scripts/deps_bundle.py

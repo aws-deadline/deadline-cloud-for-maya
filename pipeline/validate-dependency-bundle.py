@@ -90,11 +90,39 @@ def main() -> None:
         choices=deps_bundle.SUPPORTED_PYTHON_VERSIONS,
         help="Python minor version to check (repeatable; defaults to every supported version)",
     )
+    parser.add_argument(
+        "--export-compatibility-bundle",
+        choices=deps_bundle.COMPATIBILITY_PYTHON_VERSIONS,
+        help="Export the installed compatibility payload for the shared smoke workflow",
+    )
     args = parser.parse_args()
     versions = args.python or deps_bundle.SUPPORTED_PYTHON_VERSIONS
     deps_bundle.build_deps_bundle()
     project = deps_bundle._get_project_dict()
     bundle = Path.cwd() / "dependency_bundle" / deps_bundle._get_zip_path(Path(), project).name
+    with zipfile.ZipFile(bundle) as archive:
+        writable = [
+            entry.filename
+            for entry in archive.infolist()
+            if not entry.is_dir() and (entry.external_attr >> 16) & 0o022
+        ]
+        if writable:
+            raise ValueError(f"Group/other-writable files in dependency archive: {writable}")
+    if args.export_compatibility_bundle:
+        version = args.export_compatibility_bundle.replace(".", "_")
+        prefix = f"{deps_bundle.COMPATIBILITY_DIRECTORY}/{version}/"
+        destination = bundle.with_name(f"{bundle.stem}-{version}.zip")
+        with (
+            zipfile.ZipFile(bundle) as archive,
+            zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as exported,
+        ):
+            for entry in archive.infolist():
+                if entry.filename.startswith(prefix) and not entry.is_dir():
+                    exported.writestr(entry.filename[len(prefix) :], archive.read(entry))
+            if not exported.namelist():
+                raise ValueError(f"No compatibility payload for {version} in {bundle}")
+        print(f"Exported installed compatibility payload: {destination}")
+        return
     with TemporaryDirectory() as temp:
         root = Path(temp) / "bundle"
         working_directory = Path(temp) / "working"

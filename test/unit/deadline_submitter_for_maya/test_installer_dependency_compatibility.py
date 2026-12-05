@@ -65,6 +65,21 @@ def test_resolution_preserves_codeartifact_pip_configuration(monkeypatch, tmp_pa
     assert run.call_args.kwargs["env"]["UV_DEFAULT_INDEX"] == index
 
 
+def test_resolution_removes_uv_target_lock_from_the_shipped_tree(monkeypatch, tmp_path):
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://packages.example/simple")
+    lock = tmp_path / ".lock"
+
+    def install(*args, **kwargs):
+        lock.write_text("")
+        lock.chmod(0o666)
+
+    monkeypatch.setattr(deps_bundle, "subprocess", SimpleNamespace(run=install))
+
+    deps_bundle._install_dependencies(tmp_path, ["deadline>=0.61.0,<0.62"], "3.9")
+
+    assert not lock.exists()
+
+
 @pytest.mark.parametrize(
     "minor,has_compatibility,expected",
     [(9, True, True), (10, False, False), (13, False, False), (9, False, False)],
@@ -81,10 +96,7 @@ def test_plugin_selects_compatibility_tree_without_changing_dev_installs(
         for node in ast.parse(source.read_text()).body
         if isinstance(node, ast.FunctionDef) and node.name == "_configure_bundled_dependencies"
     )
-    script = (
-        tmp_path
-        / "scripts/deadline/maya_submitter/maya_submitter_plugin/plug-ins/DeadlineCloudForMaya.py"
-    )
+    script = tmp_path / "plug-ins/DeadlineCloudForMaya.py"
     compatibility = tmp_path / "scripts/_python_compat" / f"3_{minor}"
     if has_compatibility:
         compatibility.mkdir(parents=True)
