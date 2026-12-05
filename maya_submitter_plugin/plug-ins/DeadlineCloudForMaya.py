@@ -29,9 +29,9 @@ _first_initialization: bool = True
 
 def _configure_bundled_dependencies():
     """Select an installed compatibility tree before importing the Deadline client."""
-    # Installed at scripts/deadline/maya_submitter/maya_submitter_plugin/plug-ins/.
+    # The installer puts plug-ins/ and scripts/ beside each other in the module.
     # Developer installs have no compatibility tree and keep their existing path.
-    scripts_dir = Path(__file__).resolve().parents[4]
+    scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
     version = f"{sys.version_info.major}_{sys.version_info.minor}"
     dependencies = scripts_dir / "_python_compat" / version
     if dependencies.is_dir() and str(dependencies) not in sys.path:

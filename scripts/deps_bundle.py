@@ -164,6 +164,9 @@ def _install_dependencies(destination: Path, dependencies: list[str], python_ver
         check=True,
         env=env,
     )
+    # uv creates this writable coordination file for --target installs. It is
+    # build state, not a runtime dependency, and must not enter the installer.
+    (destination / ".lock").unlink(missing_ok=True)
 
 
 def _build_base_environment(working_directory: Path, dependencies: list[str]) -> Path:

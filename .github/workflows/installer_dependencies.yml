@@ -5,6 +5,7 @@ on:
     branches: [mainline]
     paths:
       - scripts/deps_bundle.py
+      - depsBundle.sh
       - pipeline/validate-dependency-bundle.py
       - maya_submitter_plugin/plug-ins/DeadlineCloudForMaya.py
       - pyproject.toml
@@ -16,29 +17,24 @@ permissions:
   contents: read
 
 jobs:
-  Bundle:
-    name: Dependency bundle (${{ matrix.os }}, Python 3.9–3.13)
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: |
-            3.9
-            3.10
-            3.11
-            3.12
-            3.13
-      - name: Install build tools
-        run: python -m pip install "hatch==1.18.0"
-      - name: Build and validate dependency bundle
-        env:
-          UV_PYTHON_DOWNLOADS: never
-        run: hatch run installer:python pipeline/validate-dependency-bundle.py
+  Shared:
+    name: Shared dependencies (Python 3.10–3.13)
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      python-versions: '["3.10", "3.11", "3.12", "3.13"]'
+      bundle-path: dependency_bundle/deadline_cloud_for_maya_submitter-deps.zip
+      build-command: |
+        python -m pip install "hatch==1.18.0"
+        hatch run installer:python scripts/deps_bundle.py
+
+  Compatibility:
+    name: Maya 2023 dependencies (Python 3.9)
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      python-versions: '["3.9"]'
+      bundle-path: dependency_bundle/deadline_cloud_for_maya_submitter-deps-3_9.zip
+      # Export the exact compatibility-tree bytes from the real installer zip.
+      # The shared workflow then checks that tree as a standalone archive.
+      build-command: |
+        python -m pip install "hatch==1.18.0"
+        hatch run installer:python pipeline/validate-dependency-bundle.py --export-compatibility-bundle 3.9

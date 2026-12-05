@@ -505,8 +505,11 @@ hatch run installer:python pipeline/validate-dependency-bundle.py
 The validator needs the supported Python interpreters installed and discoverable
 by `uv`. It checks dependency metadata and imports the shipped client and compiled
 extensions under Python 3.9–3.13. Use `--python 3.9` (repeatable) to check a subset.
-The **Installer dependency compatibility** workflow runs this check on Linux,
-Windows, and macOS when dependency declarations or bundle code change.
+The **Installer dependency compatibility** workflow calls the shared
+`reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS
+when dependency declarations or bundle code change. It checks the shared tree
+under Python 3.10–3.13 and exports the exact Python 3.9 payload from the installer
+archive for a separate shared smoke-test call.
 
 #### Test a local installer
 ```bash
