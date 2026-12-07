@@ -2,6 +2,8 @@
 """Regression checks for the builder Python leaking into shipped dependencies."""
 
 import ast
+import importlib.util
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -112,3 +114,36 @@ def test_plugin_selects_compatibility_tree_without_changing_dev_installs(
     assert interpreter.path == (
         [str(compatibility), "existing path"] if expected else ["existing path"]
     )
+
+
+@pytest.mark.parametrize(
+    "creator,mode,rejected",
+    [
+        (0, 0o100666, False),
+        (3, 0o100644, False),
+        (3, 0o100755, False),
+        (3, 0o100666, True),
+        (3, 0o100664, True),
+        (3, 0o100646, True),
+    ],
+)
+def test_archive_permission_validation_respects_creator_system(tmp_path, creator, mode, rejected):
+    source = Path(__file__).parents[3] / "pipeline/validate-dependency-bundle.py"
+    spec = importlib.util.spec_from_file_location("validate_dependency_bundle", source)
+    assert spec is not None and spec.loader is not None
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+
+    bundle = tmp_path / "dependencies.zip"
+    entry = zipfile.ZipInfo("dependency.py")
+    entry.create_system = creator
+    entry.external_attr = mode << 16
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr(entry, "# dependency")
+
+    with zipfile.ZipFile(bundle) as archive:
+        if rejected:
+            with pytest.raises(ValueError, match="Group/other-writable.*dependency.py"):
+                validator._validate_archive_permissions(archive)
+        else:
+            validator._validate_archive_permissions(archive)

@@ -82,6 +82,18 @@ print(json.dumps({
 """
 
 
+def _validate_archive_permissions(archive: zipfile.ZipFile) -> None:
+    # Windows stat modes do not represent Unix group/other permissions. Check
+    # only entries whose creator system identifies their metadata as Unix.
+    writable = [
+        entry.filename
+        for entry in archive.infolist()
+        if entry.create_system == 3 and not entry.is_dir() and (entry.external_attr >> 16) & 0o022
+    ]
+    if writable:
+        raise ValueError(f"Group/other-writable files in dependency archive: {writable}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -101,13 +113,7 @@ def main() -> None:
     project = deps_bundle._get_project_dict()
     bundle = Path.cwd() / "dependency_bundle" / deps_bundle._get_zip_path(Path(), project).name
     with zipfile.ZipFile(bundle) as archive:
-        writable = [
-            entry.filename
-            for entry in archive.infolist()
-            if not entry.is_dir() and (entry.external_attr >> 16) & 0o022
-        ]
-        if writable:
-            raise ValueError(f"Group/other-writable files in dependency archive: {writable}")
+        _validate_archive_permissions(archive)
     if args.export_compatibility_bundle:
         version = args.export_compatibility_bundle.replace(".", "_")
         prefix = f"{deps_bundle.COMPATIBILITY_DIRECTORY}/{version}/"
