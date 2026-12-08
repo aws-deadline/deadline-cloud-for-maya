@@ -13,10 +13,6 @@ from typing import Any
 
 SUPPORTED_PYTHON_VERSIONS = ["3.9", "3.10", "3.11", "3.12", "3.13"]
 SUPPORTED_PLATFORMS = ["win_amd64", "manylinux2014_x86_64", "macosx_10_9_x86_64"]
-# Python 3.9 needs older SDK, Click and PyYAML releases than Python 3.10+.
-# Resolve its complete graph independently, including environment markers.
-COMPATIBILITY_PYTHON_VERSIONS = ["3.9"]
-COMPATIBILITY_DIRECTORY = "_python_compat"
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter.
 #
@@ -30,7 +26,7 @@ COMPATIBILITY_DIRECTORY = "_python_compat"
 # falling back to its pure-Python parser on the other four.
 #
 # Listing a package here requires the single version the base environment resolves to have
-# wheels for every shared-tree Python version: _download_native_dependencies pins that
+# wheels for every SUPPORTED_PYTHON_VERSIONS entry: _download_native_dependencies pins that
 # one version and installs it per version under --only-binary=:all:. A release that drops
 # (or has not yet added) a wheel for one end of the range fails the bundle build loudly at
 # that pip step (check=True) -- deliberate, since the alternative is shipping a bundle that
@@ -181,13 +177,10 @@ def _build_base_environment(working_directory: Path, dependencies: list[str]) ->
     # whatever the extra actually requires -- notably a botocore floor, since the console
     # login provider lives in botocore, not in deadline -- and takes awscrt from the exact
     # version botocore's crt extra pins, rather than resolving it independently and drifting.
-    shared_versions = [
-        version
-        for version in SUPPORTED_PYTHON_VERSIONS
-        if version not in COMPATIBILITY_PYTHON_VERSIONS
-    ]
+    # One tree serves all Maya versions. Resolve markers for the oldest Python,
+    # then add native extensions for every supported interpreter below.
     _install_dependencies(
-        base_env_path, dependencies, min(shared_versions, key=_python_version_key)
+        base_env_path, dependencies, min(SUPPORTED_PYTHON_VERSIONS, key=_python_version_key)
     )
     return base_env_path
 
@@ -196,9 +189,7 @@ def _python_version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def _download_native_dependencies(
-    working_directory: Path, base_env: Path, versions: list[str] | None = None
-) -> list[Path]:
+def _download_native_dependencies(working_directory: Path, base_env: Path) -> list[Path]:
     versioned_native_dependencies = [
         f"{package_name}=={_get_package_version(package_name, base_env)}"
         for package_name in NATIVE_DEPENDENCIES
@@ -207,9 +198,7 @@ def _download_native_dependencies(
     # Ascending order is load-bearing: _copy_native_to_base_env resolves a filename
     # collision in favour of the tree it sees first. Sorted numerically, not as strings:
     # this list includes "3.9", which a plain string sort would place after "3.10".
-    for version in sorted(
-        SUPPORTED_PYTHON_VERSIONS if versions is None else versions, key=_python_version_key
-    ):
+    for version in sorted(SUPPORTED_PYTHON_VERSIONS, key=_python_version_key):
         native_dependency_path = working_directory / "native" / f"{version.replace('.', '_')}"
         native_dependency_paths.append(native_dependency_path)
         native_dependency_path.mkdir(parents=True)
@@ -300,21 +289,8 @@ def build_deps_bundle() -> None:
         project_dict = _get_project_dict()
         dependencies = _get_dependencies(project_dict)
         base_env = _build_base_environment(working_directory, dependencies)
-        shared_versions = [
-            version
-            for version in SUPPORTED_PYTHON_VERSIONS
-            if version not in COMPATIBILITY_PYTHON_VERSIONS
-        ]
-        native_dependency_paths = _download_native_dependencies(
-            working_directory, base_env, shared_versions
-        )
+        native_dependency_paths = _download_native_dependencies(working_directory, base_env)
         _copy_native_to_base_env(base_env, native_dependency_paths)
-        for version in COMPATIBILITY_PYTHON_VERSIONS:
-            _install_dependencies(
-                base_env / COMPATIBILITY_DIRECTORY / version.replace(".", "_"),
-                dependencies,
-                version,
-            )
         zip_path = _get_zip_path(working_directory, project_dict)
         _zip_bundle(base_env, zip_path)
         print(list(working_directory.glob("*")))

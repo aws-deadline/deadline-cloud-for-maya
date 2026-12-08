@@ -489,27 +489,21 @@ hatch run installer:build-installer --local-dev --platform <PLATFORM> [--install
 
 Run `hatch run installer:build-installer -h` to see the full list of arguments.
 
-The installer resolves dependencies with the pinned `uv` build tool rather than the
-builder's Python environment. Python 3.10–3.13 share a dependency tree with compiled
-extensions for each interpreter. Maya 2023 (Python 3.9) uses a separate tree under
-`scripts/_python_compat/3_9`, selected by the plugin before it imports the Deadline
-client. This preserves the client's Python-specific SDK requirements and avoids
-shipping dependencies that require a newer Python.
+The installer resolves one dependency tree for Python 3.9, the oldest supported
+Maya Python, using pinned `uv`. It adds compiled extensions for Python 3.9–3.13.
+This keeps the Deadline client at 0.61.x while using Python 3.9-compatible SDK,
+Click and PyYAML versions across every Maya version.
 
-Validate the dependency archive without InstallBuilder or a Maya license:
+This shared tree intentionally uses older SDK dependencies on Python 3.10+ than
+the Deadline client declares for those interpreters. Deadline's bundled service
+model fallback applies only on Python 3.9, so queue- and fleet-membership-only farm
+discovery remains unavailable on newer Maya versions with the older SDK. Revisit
+resolution when Maya 2023 / Python 3.9 support is dropped.
 
-```bash
-hatch run installer:python pipeline/validate-dependency-bundle.py
-```
-
-The validator needs the supported Python interpreters installed and discoverable
-by `uv`. It checks dependency metadata and imports the shipped client and compiled
-extensions under Python 3.9–3.13. Use `--python 3.9` (repeatable) to check a subset.
 The **Installer dependency compatibility** workflow calls the shared
-`reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS
-when dependency declarations or bundle code change. It checks the shared tree
-under Python 3.10–3.13 and exports the exact Python 3.9 payload from the installer
-archive for a separate shared smoke-test call.
+`reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS when
+dependency declarations or bundle code change. It builds the real dependency zip
+and checks imports from that same archive under Python 3.9–3.13.
 
 #### Test a local installer
 ```bash
