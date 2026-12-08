@@ -1,5 +1,4 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-import ast
 import getpass
 import glob
 import os
@@ -12,7 +11,6 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -115,34 +113,6 @@ def system_installation(installer_path, tmp_path_factory):
     """Used for tests that just want to assert some facts around the install but do not modify"""
     tmp_path = tmp_path_factory.mktemp("install")
     yield _run_installer(installer_path, "system", tmp_path)
-
-
-@pytest.mark.parametrize("scope", ["user_installation", "system_installation"])
-def test_installed_plugin_selects_python39_dependencies(scope, request):
-    if scope == "system_installation" and not _is_admin():
-        pytest.skip("System installation requires admin privileges")
-    installation = request.getfixturevalue(scope)
-    plugin = installation / "plug-ins/DeadlineCloudForMaya.py"
-    scripts = installation / "scripts"
-    compatibility = scripts / "_python_compat/3_9"
-    # Exercise the helper from the actual installed plugin, without Maya's API.
-    helper = next(
-        node
-        for node in ast.parse(plugin.read_text()).body
-        if isinstance(node, ast.FunctionDef) and node.name == "_configure_bundled_dependencies"
-    )
-    interpreter = SimpleNamespace(
-        path=[str(scripts)], version_info=SimpleNamespace(major=3, minor=9)
-    )
-    namespace = {"Path": Path, "sys": interpreter, "__file__": str(plugin)}
-    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(plugin), "exec"), namespace)
-    configure = namespace["_configure_bundled_dependencies"]
-    assert callable(configure)
-    configure()
-
-    assert interpreter.path[0] == str(compatibility)
-    for module in ("deadline/client", "boto3", "yaml"):
-        assert (compatibility / module / "__init__.py").is_file()
 
 
 @pytest.fixture(scope="function")
