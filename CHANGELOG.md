@@ -1,3 +1,7 @@
+## 0.15.24 (2026-12-09)
+
+### Bug Fixes
+* Fixed the installer bundling dependencies that didn't work with Maya 2023's Python 3.9. The installer now includes dependencies compatible with every supported Maya version, from Python 3.9 through 3.13. (#520)
 ## 0.15.23 (2026-12-04)
 
 ### Bug Fixes
