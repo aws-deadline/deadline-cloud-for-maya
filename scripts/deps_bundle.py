@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -120,8 +121,51 @@ def _add_console_extra(requirement: str) -> str:
     return f"{match.group('name')}[{','.join(extras)}]{match.group('spec')}"
 
 
+def _install_dependencies(destination: Path, dependencies: list[str], python_version: str) -> None:
+    """Resolve wheel compatibility AND dependency markers for the target Python.
+
+    pip's --python-version only changes wheel/Requires-Python checks; its
+    environment markers still describe the build host. uv evaluates both for the
+    target, so a Python 3.13 builder cannot select Python 3.10-only SDKs for 3.9.
+    """
+    env = dict(os.environ)
+    # CodeBuild configures its authenticated CodeArtifact index through pip.
+    # uv does not read pip.conf or PIP_INDEX_URL. Carry the index through an
+    # environment variable so it is preserved without appearing in command args.
+    if not env.get("UV_DEFAULT_INDEX") and not env.get("UV_INDEX_URL"):
+        index = env.get("PIP_INDEX_URL")
+        if not index:
+            configured = subprocess.run(
+                ["pip", "config", "get", "global.index-url"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if configured.returncode == 0:
+                index = configured.stdout.strip()
+        if index:
+            env["UV_DEFAULT_INDEX"] = index
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--target",
+            str(destination),
+            "--python-version",
+            python_version,
+            "--only-binary=:all:",
+            *[_add_console_extra(dependency) for dependency in dependencies],
+        ],
+        check=True,
+        env=env,
+    )
+    # uv creates this writable coordination file for --target installs. It is
+    # build state, not a runtime dependency, and must not enter the installer.
+    (destination / ".lock").unlink(missing_ok=True)
+
+
 def _build_base_environment(working_directory: Path, dependencies: list[str]) -> Path:
-    (working_directory / "base_env").mkdir()
     base_env_path = working_directory / "base_env"
     # The bundle is the submitter, which needs AWS Console sign-in. The console extra is
     # requested here rather than declared in project.dependencies, because those are also
@@ -133,16 +177,11 @@ def _build_base_environment(working_directory: Path, dependencies: list[str]) ->
     # whatever the extra actually requires -- notably a botocore floor, since the console
     # login provider lives in botocore, not in deadline -- and takes awscrt from the exact
     # version botocore's crt extra pins, rather than resolving it independently and drifting.
-    dependencies_for_pip = [_add_console_extra(dependency) for dependency in dependencies]
-    base_env_pip_args = [
-        "pip",
-        "install",
-        "--target",
-        str(base_env_path),
-        "--only-binary=:all:",
-        *dependencies_for_pip,
-    ]
-    subprocess.run(base_env_pip_args, check=True)
+    # One tree serves all Maya versions. Resolve markers for the oldest Python,
+    # then add native extensions for every supported interpreter below.
+    _install_dependencies(
+        base_env_path, dependencies, min(SUPPORTED_PYTHON_VERSIONS, key=_python_version_key)
+    )
     return base_env_path
 
 
@@ -245,8 +284,8 @@ def _copy_zip_to_destination(zip_path: Path) -> Path:
 
 
 def build_deps_bundle() -> None:
-    with TemporaryDirectory() as working_directory:
-        working_directory = Path(working_directory)
+    with TemporaryDirectory() as temp:
+        working_directory = Path(temp)
         project_dict = _get_project_dict()
         dependencies = _get_dependencies(project_dict)
         base_env = _build_base_environment(working_directory, dependencies)

@@ -489,6 +489,22 @@ hatch run installer:build-installer --local-dev --platform <PLATFORM> [--install
 
 Run `hatch run installer:build-installer -h` to see the full list of arguments.
 
+The installer resolves one dependency tree for Python 3.9, the oldest supported
+Maya Python, using pinned `uv`. It adds compiled extensions for Python 3.9–3.13.
+This keeps the Deadline client at 0.61.x while using Python 3.9-compatible SDK,
+Click and PyYAML versions across every Maya version.
+
+This shared tree intentionally uses older SDK dependencies on Python 3.10+ than
+the Deadline client declares for those interpreters. Deadline's bundled service
+model fallback applies only on Python 3.9, so queue- and fleet-membership-only farm
+discovery remains unavailable on newer Maya versions with the older SDK. Revisit
+resolution when Maya 2023 / Python 3.9 support is dropped.
+
+The **Installer dependency compatibility** workflow calls the shared
+`reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS when
+dependency declarations or bundle code change. It builds the real dependency zip
+and checks imports from that same archive under Python 3.9–3.13.
+
 #### Test a local installer
 ```bash
 hatch run test-installer
