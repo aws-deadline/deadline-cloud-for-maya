@@ -1,8 +1,9 @@
-## 0.15.23 (2026-12-04)
+## 0.15.24 (2026-12-09)
 
 ### Bug Fixes
+* Fixed installer dependency bundling for Maya 2023's Python 3.9. Dependencies now resolve for Python 3.9, with native extensions included for Python 3.9 through 3.13. (#520)
 * Fixed a `TypeError` when submitting jobs with job attachments if the service returns new fields in a queue's job attachment settings. The package now requires `deadline` 0.61.0 or later (below 0.62), which includes the fix. (#518)
-* Artists who reach a farm only through queue or fleet membership now see that farm in the submitter. Before this fix, their farm list was empty. (#506)
+* Artists using Maya 2023 who reach a farm only through queue or fleet membership now see that farm in the submitter. Artists with only queue or fleet membership still see an empty farm list in Maya 2024–2027. (#506)
 
 ## 0.15.21 (2026-09-23)
 
