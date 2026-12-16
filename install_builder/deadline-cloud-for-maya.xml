@@ -67,9 +67,18 @@
 		</stringParameter>
 	</parameterList>
     <postInstallationActionList>
+        <!-- Remove files from an earlier install. -->
+        <deleteFile path="${maya_installdir}/scripts/deps-py3.9"/>
+        <deleteFile path="${maya_installdir}/scripts/*.dist-info"/>
         <unzip>
             <destinationDirectory>${maya_installdir}/scripts</destinationDirectory>
             <zipFile>${installdir}/tmp/maya_deps/dependency_bundle/deadline_cloud_for_maya_submitter-deps.zip</zipFile>
+        </unzip>
+        <!-- Packages that differ on Python 3.9 (Maya 2023). The plug-in adds this folder only on 3.9. -->
+        <createDirectory path="${maya_installdir}/scripts/deps-py3.9"/>
+        <unzip>
+            <destinationDirectory>${maya_installdir}/scripts/deps-py3.9</destinationDirectory>
+            <zipFile>${installdir}/tmp/maya_deps/dependency_bundle/deadline_cloud_for_maya_submitter-deps-py3.9.zip</zipFile>
         </unzip>
         <deleteFile>
             <path>${installdir}/tmp/maya_deps</path>

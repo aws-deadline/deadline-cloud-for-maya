@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 from collections import namedtuple
 from typing import Any
 from unittest.mock import Mock, call, patch
@@ -48,6 +49,7 @@ def test_initialize_and_uninitialize_plugin(
     # GIVEN
     plugin = Mock()
     plugin_obj = Mock()
+    plugin_obj.loadPath.return_value = "/no/such/module/plug-ins"
     mock_MFnPlugin.return_value = plugin_obj
     mock_mayaState.return_value = om.MGlobal.kInteractive
 
@@ -88,8 +90,12 @@ def test_initialize_and_uninitialize_plugin(
     "reload",
     side_effect=Exception("something bad happened"),
 )
-def test_initialize_plugin_exc(mock_reload: Mock, mock_confirm_dialog: Mock) -> None:
+@patch.object(om, "MFnPlugin")
+def test_initialize_plugin_exc(
+    mock_MFnPlugin: Mock, mock_reload: Mock, mock_confirm_dialog: Mock
+) -> None:
     # GIVEN
+    mock_MFnPlugin.return_value.loadPath.return_value = "/no/such/module/plug-ins"
     with patch.object(DeadlineCloudForMaya, "_first_initialization", False):
         # WHEN
         with pytest.raises(Exception) as exc_info:
@@ -106,3 +112,56 @@ def test_initialize_plugin_exc(mock_reload: Mock, mock_confirm_dialog: Mock) -> 
             button="OK",
             defaultButton="OK",
         )
+
+
+@pytest.mark.parametrize(
+    "version_info, expected",
+    [((3, 9, 13), True), ((3, 10, 8), False), ((3, 11, 4), False)],
+)
+def test_python39_dependencies_are_searched_first_only_on_python39(
+    tmp_path, monkeypatch, version_info, expected
+) -> None:
+    # GIVEN the installer layout: plug-ins/ next to scripts/deps-py3.9/
+    plugin_directory = tmp_path / "plug-ins"
+    plugin_directory.mkdir()
+    py39_dependencies = tmp_path / "scripts" / DeadlineCloudForMaya.PY39_DEPENDENCY_DIRECTORY
+    py39_dependencies.mkdir(parents=True)
+    monkeypatch.setattr(sys, "version_info", version_info)
+    monkeypatch.setattr(sys, "path", ["/existing"])
+
+    # WHEN
+    DeadlineCloudForMaya._add_python39_dependencies(str(plugin_directory))
+    DeadlineCloudForMaya._add_python39_dependencies(str(plugin_directory))
+
+    # THEN
+    expected_path = [str(py39_dependencies), "/existing"] if expected else ["/existing"]
+    assert sys.path == expected_path
+
+
+def test_python39_dependencies_skipped_without_installer_folder(tmp_path, monkeypatch) -> None:
+    # GIVEN a developer install, which has no deps-py3.9 folder
+    monkeypatch.setattr(sys, "version_info", (3, 9, 13))
+    monkeypatch.setattr(sys, "path", ["/existing"])
+
+    # WHEN
+    DeadlineCloudForMaya._add_python39_dependencies(str(tmp_path / "plug-ins"))
+
+    # THEN
+    assert sys.path == ["/existing"]
+
+
+@patch.object(om, "MFnPlugin")
+@patch.object(DeadlineCloudForMaya, "_add_python39_dependencies")
+def test_initialize_plugin_adds_python39_dependencies_from_load_path(
+    mock_add: Mock, mock_MFnPlugin: Mock
+) -> None:
+    # GIVEN
+    mock_MFnPlugin.return_value.loadPath.return_value = "/module/plug-ins"
+
+    # WHEN
+    with patch.object(shelf, "build_shelf"), patch.object(DeadlineCloudForMaya, "reload_modules"):
+        DeadlineCloudForMaya.initializePlugin(Mock())
+        DeadlineCloudForMaya.uninitializePlugin(Mock())
+
+    # THEN
+    mock_add.assert_called_once_with("/module/plug-ins")

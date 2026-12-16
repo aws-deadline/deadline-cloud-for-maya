@@ -1,20 +1,104 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Regression checks for the builder Python leaking into shipped dependencies."""
 
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import Mock
+
+import pytest
 
 from .test_deps_bundle_native_merge import deps_bundle
 
 
-def test_single_graph_targets_oldest_supported_python(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "tree, python_version",
+    [(deps_bundle.ROOT_TREE, "3.10"), (deps_bundle.PY39_TREE, "3.9")],
+)
+def test_each_tree_targets_its_oldest_python(monkeypatch, tmp_path, tree, python_version):
     install = Mock()
     monkeypatch.setattr(deps_bundle, "_install_dependencies", install)
-    monkeypatch.setattr(deps_bundle, "SUPPORTED_PYTHON_VERSIONS", ["3.13", "3.9", "3.11", "3.10"])
 
-    result = deps_bundle._build_base_environment(tmp_path, ["deadline>=0.61.0,<0.62"])
+    result = deps_bundle._build_base_environment(tmp_path, ["deadline>=0.61.0,<0.62"], tree)
 
-    install.assert_called_once_with(result, ["deadline>=0.61.0,<0.62"], "3.9")
+    assert result == tmp_path / "base_env" / tree.name
+    install.assert_called_once_with(result, ["deadline>=0.61.0,<0.62"], python_version)
+
+
+def test_trees_cover_every_supported_python_once():
+    versions = deps_bundle.ROOT_TREE.python_versions + deps_bundle.PY39_TREE.python_versions
+    assert sorted(versions) == sorted(deps_bundle.SUPPORTED_PYTHON_VERSIONS)
+    assert deps_bundle.PY39_TREE.python_versions == ("3.9",)
+
+
+def test_py39_tree_keeps_only_entries_that_differ(tmp_path):
+    root, py39 = tmp_path / "root", tmp_path / "py39"
+    for tree, boto3_version in ((root, "1.45"), (py39, "1.42")):
+        (tree / "deadline").mkdir(parents=True)
+        (tree / "deadline" / "client.py").write_text("same")
+        (tree / "boto3").mkdir()
+        (tree / "boto3" / "__init__.py").write_text(boto3_version)
+        (tree / "six.py").write_text("same")
+        (tree / "xxhash-3.8.dist-info").mkdir()
+        (tree / "xxhash-3.8.dist-info" / "RECORD").write_text(boto3_version)
+        (tree / f"boto3-{boto3_version}.dist-info").mkdir()
+    # A cache written by one interpreter does not make a package differ.
+    (py39 / "deadline" / "__pycache__").mkdir()
+    (py39 / "deadline" / "__pycache__" / "client.cpython-39.pyc").write_text("cache")
+    (py39 / "only_on_39.py").write_text("")
+
+    deps_bundle._remove_entries_shared_with(py39, root)
+
+    assert sorted(p.name for p in py39.iterdir()) == [
+        "boto3",
+        "boto3-1.42.dist-info",
+        "only_on_39.py",
+        "xxhash-3.8.dist-info",
+    ]
+    assert (root / "deadline" / "client.py").exists()
+
+
+def test_differing_namespace_package_fails_the_build(tmp_path):
+    root, py39 = tmp_path / "root", tmp_path / "py39"
+    for tree, contents in ((root, "0.61"), (py39, "0.60")):
+        (tree / "deadline" / "client").mkdir(parents=True)
+        (tree / "deadline" / "client" / "__init__.py").write_text(contents)
+
+    with pytest.raises(RuntimeError, match="deadline"):
+        deps_bundle._remove_entries_shared_with(py39, root)
+
+
+def test_build_writes_root_and_py39_zips(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        deps_bundle, "_get_project_dict", lambda: {"project": {"name": "deadline-cloud-for-maya"}}
+    )
+    monkeypatch.setattr(deps_bundle, "_get_dependencies", lambda _: ["deadline>=0.61.0,<0.62"])
+
+    def build(working_directory, dependencies, tree):
+        path = working_directory / "base_env" / tree.name
+        (path / "boto3").mkdir(parents=True)
+        (path / "boto3" / "__init__.py").write_text(tree.name)
+        (path / "six.py").write_text("same")
+        return path
+
+    requested = []
+
+    def download(working_directory, base_env, versions):
+        requested.append(tuple(versions))
+        return []
+
+    monkeypatch.setattr(deps_bundle, "_build_base_environment", build)
+    monkeypatch.setattr(deps_bundle, "_download_native_dependencies", download)
+
+    deps_bundle.build_deps_bundle()
+
+    assert requested == [("3.10", "3.11", "3.12", "3.13"), ("3.9",)]
+    bundle = tmp_path / "dependency_bundle"
+    with zipfile.ZipFile(bundle / "deadline_cloud_for_maya_submitter-deps.zip") as root_zip:
+        assert sorted(root_zip.namelist()) == ["boto3/", "boto3/__init__.py", "six.py"]
+    with zipfile.ZipFile(bundle / "deadline_cloud_for_maya_submitter-deps-py3.9.zip") as py39_zip:
+        assert sorted(py39_zip.namelist()) == ["boto3/", "boto3/__init__.py"]
+        assert py39_zip.read("boto3/__init__.py") == b"py3_9"
 
 
 def test_target_resolution_includes_markers_and_console_extra(monkeypatch, tmp_path):
