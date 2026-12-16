@@ -31,6 +31,9 @@ class _DependencyTree:
 ROOT_TREE = _DependencyTree("py3_10_plus", ("3.10", "3.11", "3.12", "3.13"), "")
 PY39_TREE = _DependencyTree("py3_9", ("3.9",), "-py3.9")
 PY39_DIRECTORY = "deps-py3.9"
+# Namespace packages in the bundle. Python merges these across sys.path entries, so a copy in
+# PY39_DIRECTORY cannot hide the root tree's copy, and the two trees must not differ.
+NAMESPACE_PACKAGES = ("deadline",)
 SUPPORTED_PLATFORMS = ["win_amd64", "manylinux2014_x86_64", "macosx_10_9_x86_64"]
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter.
@@ -302,11 +305,7 @@ def _remove_entries_shared_with(tree: Path, root_tree: Path) -> None:
                 shutil.rmtree(entry)
             else:
                 entry.unlink()
-        elif (
-            entry.is_dir()
-            and not entry.name.endswith(".dist-info")
-            and not (entry / "__init__.py").exists()
-        ):
+        elif entry.name in NAMESPACE_PACKAGES:
             # Python merges namespace packages across sys.path, so 3.9 would mix both trees.
             raise RuntimeError(f"Namespace package {entry.name} differs between trees")
 

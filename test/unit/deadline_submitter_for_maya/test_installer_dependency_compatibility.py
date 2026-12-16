@@ -67,6 +67,18 @@ def test_differing_namespace_package_fails_the_build(tmp_path):
         deps_bundle._remove_entries_shared_with(py39, root)
 
 
+def test_differing_folder_without_init_is_kept(tmp_path):
+    # pywin32's pythonwin/ has no __init__.py and differs per Python version on Windows.
+    root, py39 = tmp_path / "root", tmp_path / "py39"
+    for tree, contents in ((root, "cp310"), (py39, "cp39")):
+        (tree / "pythonwin").mkdir(parents=True)
+        (tree / "pythonwin" / "win32ui.pyd").write_text(contents)
+
+    deps_bundle._remove_entries_shared_with(py39, root)
+
+    assert (py39 / "pythonwin" / "win32ui.pyd").read_text() == "cp39"
+
+
 def test_build_writes_root_and_py39_zips(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
