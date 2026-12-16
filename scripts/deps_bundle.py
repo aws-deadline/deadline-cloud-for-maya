@@ -17,7 +17,7 @@ SUPPORTED_PYTHON_VERSIONS = ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
 
 @dataclass(frozen=True)
-class _DependencyTree:
+class _BaseEnvironment:
     """One dependency tree in the bundle, resolved for the oldest Python it serves."""
 
     name: str
@@ -27,9 +27,10 @@ class _DependencyTree:
 
 
 # Current botocore needs Python 3.10, so Python 3.9 Maya (Maya 2023) gets its own folder.
-# The plug-in puts PY39_DIRECTORY ahead of scripts/ on sys.path only on Python 3.9.
-ROOT_TREE = _DependencyTree("py3_10_plus", ("3.10", "3.11", "3.12", "3.13"), "")
-PY39_TREE = _DependencyTree("py3_9", ("3.9",), "-py3.9")
+# The installer unzips PY39_ENVIRONMENT into scripts/PY39_DIRECTORY, and the plug-in puts that
+# folder ahead of scripts/ on sys.path only on Python 3.9. A unit test keeps the names in step.
+ROOT_ENVIRONMENT = _BaseEnvironment("py3_10_plus", ("3.10", "3.11", "3.12", "3.13"), "")
+PY39_ENVIRONMENT = _BaseEnvironment("py3_9", ("3.9",), "-py3.9")
 PY39_DIRECTORY = "deps-py3.9"
 # Namespace packages in the bundle. Python merges these across sys.path entries, so a copy in
 # PY39_DIRECTORY cannot hide the root tree's copy, and the two trees must not differ.
@@ -188,9 +189,11 @@ def _install_dependencies(destination: Path, dependencies: list[str], python_ver
 
 
 def _build_base_environment(
-    working_directory: Path, dependencies: list[str], tree: _DependencyTree = ROOT_TREE
+    working_directory: Path,
+    dependencies: list[str],
+    environment: _BaseEnvironment = ROOT_ENVIRONMENT,
 ) -> Path:
-    base_env_path = working_directory / "base_env" / tree.name
+    base_env_path = working_directory / "base_env" / environment.name
     # The bundle is the submitter, which needs AWS Console sign-in. The console extra is
     # requested here rather than declared in project.dependencies, because those are also
     # resolved into the adaptor package by scripts/create_adaptor_packaging_artifact.sh,
@@ -203,7 +206,7 @@ def _build_base_environment(
     # version botocore's crt extra pins, rather than resolving it independently and drifting.
     # Each tree is resolved for the oldest Python it serves; native extensions for the
     # rest of its versions are added below.
-    _install_dependencies(base_env_path, dependencies, tree.python_versions[0])
+    _install_dependencies(base_env_path, dependencies, environment.python_versions[0])
     return base_env_path
 
 
@@ -342,17 +345,17 @@ def build_deps_bundle() -> None:
         project_dict = _get_project_dict()
         dependencies = _get_dependencies(project_dict)
         trees = {}
-        for tree in (ROOT_TREE, PY39_TREE):
-            base_env = _build_base_environment(working_directory, dependencies, tree)
+        for environment in (ROOT_ENVIRONMENT, PY39_ENVIRONMENT):
+            base_env = _build_base_environment(working_directory, dependencies, environment)
             native_dependency_paths = _download_native_dependencies(
-                working_directory, base_env, tree.python_versions
+                working_directory, base_env, environment.python_versions
             )
             _copy_native_to_base_env(base_env, native_dependency_paths)
-            trees[tree] = base_env
-        _remove_entries_shared_with(trees[PY39_TREE], trees[ROOT_TREE])
-        for tree in (ROOT_TREE, PY39_TREE):
-            zip_path = _get_zip_path(working_directory, project_dict, tree.zip_suffix)
-            _zip_bundle(trees[tree], zip_path)
+            trees[environment] = base_env
+        _remove_entries_shared_with(trees[PY39_ENVIRONMENT], trees[ROOT_ENVIRONMENT])
+        for environment in (ROOT_ENVIRONMENT, PY39_ENVIRONMENT):
+            zip_path = _get_zip_path(working_directory, project_dict, environment.zip_suffix)
+            _zip_bundle(trees[environment], zip_path)
             _copy_zip_to_destination(zip_path)
         print(list(working_directory.glob("*")))
 

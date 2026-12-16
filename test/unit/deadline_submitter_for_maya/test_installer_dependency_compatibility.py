@@ -2,6 +2,7 @@
 """Regression checks for the builder Python leaking into shipped dependencies."""
 
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,23 +12,37 @@ from .test_deps_bundle_native_merge import deps_bundle
 
 
 @pytest.mark.parametrize(
-    "tree, python_version",
-    [(deps_bundle.ROOT_TREE, "3.10"), (deps_bundle.PY39_TREE, "3.9")],
+    "environment, python_version",
+    [(deps_bundle.ROOT_ENVIRONMENT, "3.10"), (deps_bundle.PY39_ENVIRONMENT, "3.9")],
 )
-def test_each_tree_targets_its_oldest_python(monkeypatch, tmp_path, tree, python_version):
+def test_each_tree_targets_its_oldest_python(monkeypatch, tmp_path, environment, python_version):
     install = Mock()
     monkeypatch.setattr(deps_bundle, "_install_dependencies", install)
 
-    result = deps_bundle._build_base_environment(tmp_path, ["deadline>=0.61.0,<0.62"], tree)
+    result = deps_bundle._build_base_environment(tmp_path, ["deadline>=0.61.0,<0.62"], environment)
 
-    assert result == tmp_path / "base_env" / tree.name
+    assert result == tmp_path / "base_env" / environment.name
     install.assert_called_once_with(result, ["deadline>=0.61.0,<0.62"], python_version)
 
 
 def test_trees_cover_every_supported_python_once():
-    versions = deps_bundle.ROOT_TREE.python_versions + deps_bundle.PY39_TREE.python_versions
+    versions = (
+        deps_bundle.ROOT_ENVIRONMENT.python_versions + deps_bundle.PY39_ENVIRONMENT.python_versions
+    )
     assert sorted(versions) == sorted(deps_bundle.SUPPORTED_PYTHON_VERSIONS)
-    assert deps_bundle.PY39_TREE.python_versions == ("3.9",)
+    assert deps_bundle.PY39_ENVIRONMENT.python_versions == ("3.9",)
+
+
+def test_py39_directory_matches_installer_and_plugin():
+    # The build doesn't create the folder, so check the two places that do agree with it.
+    repo = Path(__file__).parents[3]
+    xml = (repo / "install_builder" / "deadline-cloud-for-maya.xml").read_text()
+    plugin = (repo / "maya_submitter_plugin" / "plug-ins" / "DeadlineCloudForMaya.py").read_text()
+    assert (
+        f'<createDirectory path="${{maya_installdir}}/scripts/{deps_bundle.PY39_DIRECTORY}"/>'
+        in xml
+    )
+    assert f'PY39_DEPENDENCY_DIRECTORY = "{deps_bundle.PY39_DIRECTORY}"' in plugin
 
 
 def test_py39_tree_keeps_only_entries_that_differ(tmp_path):
