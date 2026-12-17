@@ -8,7 +8,9 @@ from __future__ import absolute_import, annotations, print_function
 
 import os
 import logging
+import sys
 import types
+from pathlib import Path
 from typing import List
 from importlib import reload
 
@@ -23,6 +25,18 @@ VERSION = "0.15.24"
 __log__ = logging.getLogger("Deadline")
 _registered_mel_commands: List[str] = []
 _first_initialization: bool = True
+# Python 3.9 packages that differ from the shared bundle in scripts/ (see scripts/deps_bundle.py).
+PY39_DEPENDENCY_DIRECTORY = "deps-py3.9"
+
+
+def _add_python39_dependencies(plugin_directory: str) -> None:
+    """On Python 3.9, search the installer's 3.9 folder before the shared bundle."""
+    if sys.version_info[:2] != (3, 9):
+        return
+    # plugin_directory comes from MFnPlugin.loadPath(); Maya 2023 doesn't set __file__ here.
+    py39_dependencies = Path(plugin_directory).parent / "scripts" / PY39_DEPENDENCY_DIRECTORY
+    if py39_dependencies.is_dir() and str(py39_dependencies) not in sys.path:
+        sys.path.insert(0, str(py39_dependencies))
 
 
 def reload_modules(mod):
@@ -50,10 +64,10 @@ def initializePlugin(plugin):
     """
     global _registered_mel_commands, _first_initialization
     try:
+        plugin_obj = om.MFnPlugin(plugin, VENDOR, VERSION)
+        _add_python39_dependencies(plugin_obj.loadPath())
         import deadline.maya_submitter
         from deadline.maya_submitter import mel_commands, shelf  # type: ignore[import, no-redef]
-
-        plugin_obj = om.MFnPlugin(plugin, VENDOR, VERSION)
 
         if _first_initialization:
             _first_initialization = False

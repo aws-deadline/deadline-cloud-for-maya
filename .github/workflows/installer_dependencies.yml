@@ -8,6 +8,7 @@ on:
       - depsBundle.sh
       - pyproject.toml
       - hatch.toml
+      - scripts/layer_py39_bundle.py
       - .github/workflows/installer_dependencies.yml
   workflow_dispatch:
 
@@ -16,11 +17,23 @@ permissions:
 
 jobs:
   Dependencies:
-    name: Dependencies (Python 3.9–3.13)
+    name: Dependencies (Python 3.10–3.13)
     uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
     with:
-      python-versions: '["3.9", "3.10", "3.11", "3.12", "3.13"]'
+      python-versions: '["3.10", "3.11", "3.12", "3.13"]'
       bundle-path: dependency_bundle/deadline_cloud_for_maya_submitter-deps.zip
       build-command: |
         python -m pip install "hatch==1.18.0"
         hatch run installer:python scripts/deps_bundle.py
+
+  DependenciesPython39:
+    name: Dependencies (Python 3.9)
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      python-versions: '["3.9"]'
+      # Both zips combined the way the plug-in loads them on Python 3.9.
+      bundle-path: py39_layered_bundle.zip
+      build-command: |
+        python -m pip install "hatch==1.18.0"
+        hatch run installer:python scripts/deps_bundle.py
+        python scripts/layer_py39_bundle.py py39_layered_bundle.zip

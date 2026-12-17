@@ -489,21 +489,26 @@ hatch run installer:build-installer --local-dev --platform <PLATFORM> [--install
 
 Run `hatch run installer:build-installer -h` to see the full list of arguments.
 
-The installer resolves one dependency tree for Python 3.9, the oldest supported
-Maya Python, using pinned `uv`. It adds compiled extensions for Python 3.9–3.13.
-This keeps the Deadline client at 0.61.x while using Python 3.9-compatible SDK,
-Click and PyYAML versions across every Maya version.
+The installer ships two dependency zips, both resolved with pinned `uv`:
 
-This shared tree intentionally uses older SDK dependencies on Python 3.10+ than
-the Deadline client declares for those interpreters. Deadline's bundled service
-model fallback applies only on Python 3.9, so queue- and fleet-membership-only farm
-discovery remains unavailable on newer Maya versions with the older SDK. Revisit
-resolution when Maya 2023 / Python 3.9 support is dropped.
+- `deadline_cloud_for_maya_submitter-deps.zip` is resolved for Python 3.10 and
+  unzips into `scripts/`. Maya 2024 and later get current boto3 and botocore,
+  with compiled extensions for Python 3.10 to 3.13.
+- `deadline_cloud_for_maya_submitter-deps-py3.9.zip` is resolved for Python 3.9
+  (Maya 2023), because botocore 1.43 and later need Python 3.10. It holds only
+  the top-level packages that differ from the first zip, and unzips into
+  `scripts/deps-py3.9/`. On Python 3.9 the plug-in puts that folder ahead of
+  `scripts/` on `sys.path`; other Python versions never see it.
+
+Remove the second zip, the `deps-py3.9` installer actions and the plug-in
+helper when Maya 2023 / Python 3.9 support is dropped.
 
 The **Installer dependency compatibility** workflow calls the shared
 `reusable_dependency_bundle_smoke.yml` workflow on Linux, Windows, and macOS when
-dependency declarations or bundle code change. It builds the real dependency zip
-and checks imports from that same archive under Python 3.9–3.13.
+dependency declarations or bundle code change. It builds the real dependency zips
+and checks imports from the first zip under Python 3.10 to 3.13. For Python 3.9 it
+checks a zip that `scripts/layer_py39_bundle.py` combines from both, the way the
+plug-in loads them.
 
 #### Test a local installer
 ```bash

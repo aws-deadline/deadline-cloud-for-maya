@@ -96,6 +96,12 @@ def _validate_files(installation_path: Path) -> None:
     assert "xxhash" in module_dir
     assert "psutil" in module_dir
 
+    # Python 3.9 Maya gets only the packages that differ from the shared bundle.
+    py39_dir = [f.name for f in (python_dir / "deps-py3.9").iterdir()]
+    assert "boto3" in py39_dir
+    assert "botocore" in py39_dir
+    assert "deadline" not in py39_dir
+
     # Check the Maya module is here and there's a version file
     maya_submitter_dir = [f.name for f in (python_dir / "deadline" / "maya_submitter").iterdir()]
     assert "_version.py" in maya_submitter_dir
@@ -409,6 +415,22 @@ class TestUserInstall:
     def test_install(self, user_installation: Path):
         # GIVEN / WHEN / THEN
         _validate_files(user_installation)
+
+    def test_reinstall_removes_stale_dependencies(self, installer_path: Path, tmp_path: Path):
+        # GIVEN files that an earlier install left behind
+        installation_path = _run_installer(installer_path, "user", tmp_path)
+        stale_metadata = installation_path / "scripts" / "boto3-0.0.1.dist-info"
+        stale_metadata.mkdir()
+        stale_py39_file = installation_path / "scripts" / "deps-py3.9" / "stale.py"
+        stale_py39_file.write_text("")
+
+        # WHEN
+        _run_installer(installer_path, "user", tmp_path)
+
+        # THEN
+        assert not stale_metadata.exists()
+        assert not stale_py39_file.exists()
+        _validate_files(installation_path)
 
     def test_uninstall(self, per_test_user_installation: Path, uninstaller_path: Path):
         # GIVEN / WHEN
