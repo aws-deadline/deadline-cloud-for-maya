@@ -1,3 +1,7 @@
+## 0.15.25 (2026-12-21)
+
+### Features
+* Maya 2024 and later now use current boto3 and botocore releases. The installer adds a separate dependency folder for Maya 2023, which runs Python 3.9 and can't use botocore 1.43 or newer. On Maya 2023 the plug-in loads that folder automatically. (#522)
 ## 0.15.24 (2026-12-09)
 
 ### Bug Fixes
