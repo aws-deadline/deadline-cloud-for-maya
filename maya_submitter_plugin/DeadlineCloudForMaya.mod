@@ -1,1 +1,1 @@
-+ DeadlineCloudForMaya 0.15.24 .
++ DeadlineCloudForMaya 0.15.25 .
