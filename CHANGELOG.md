@@ -1,3 +1,7 @@
+## 0.15.25 (2026-12-28)
+
+### Features
+* Maya 2024 and later now get current boto3 and botocore releases (1.43+) instead of being pinned to 1.42. The installer adds a separate dependency folder for Python 3.9 so Maya 2023 keeps working with compatible versions. (#522)
 ## 0.15.24 (2026-12-09)
 
 ### Bug Fixes
